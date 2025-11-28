@@ -1,0 +1,130 @@
+#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// ---- OLED SETUP ----
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+// For most small I2C OLEDs, reset pin is not used -> -1
+Adafruit_SSD1306 oled(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+// ---- PINS ----
+const int FireButton   = 11;  // pushbutton (wired to GND, use INPUT_PULLUP)
+const int Reset_Button = 10;  // reset pushbutton (wired to GND, use INPUT_PULLUP)
+const int buzzer       = 13;  // buzzer output
+const int LASER        = 12;  // laser output (use transistor if laser draws >20mA)
+
+// ---- BEHAVIOR / CONFIG ----
+const unsigned long debounceDelay = 50; // ms for debounce
+const unsigned int PULSE_MS = 50;       // laser + buzzer pulse width in ms (10–100)
+
+// ---- STATE VARIABLES ----
+int k = 0;
+
+int lastFireReading  = HIGH;  // INPUT_PULLUP => unpressed = HIGH
+int lastResetReading = HIGH;
+
+unsigned long lastDebounceTimeFire  = 0;
+unsigned long lastDebounceTimeReset = 0;
+
+int fireStateStable  = HIGH;  // stable state after debounce
+int resetStateStable = HIGH;
+
+// ---- HELPER: UPDATE OLED DISPLAY ----
+void showCountOnOLED() {
+  oled.clearDisplay();
+  oled.setTextSize(2);          // bigger text
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setCursor(0, 0);
+  oled.println("FIRE COUNT");
+  oled.setTextSize(4);          // large number
+  oled.setCursor(10, 24);
+  oled.println(k);
+  oled.display();
+}
+
+void setup() {
+  // Buttons as INPUT_PULLUP (buttons wired between pin and GND)
+  pinMode(FireButton, INPUT_PULLUP);
+  pinMode(Reset_Button, INPUT_PULLUP);
+
+  // Outputs
+  pinMode(buzzer, OUTPUT);
+  pinMode(LASER, OUTPUT);
+  digitalWrite(buzzer, LOW);
+  digitalWrite(LASER, LOW);
+
+  Serial.begin(9600);
+
+  // ---- OLED INITIALIZATION ----
+  if (!oled.begin(SSD1306_SWITCHCAPVCC, 0x3C)) { // Try 0x3C first, some modules use 0x3D
+    Serial.println("SSD1306 allocation failed");
+    for (;;); // Don't proceed, loop forever
+  }
+
+  oled.clearDisplay();
+  oled.setTextSize(1);
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setCursor(0, 0);
+  oled.println("System Ready");
+  oled.display();
+  delay(1000);
+
+  // Show initial count
+  showCountOnOLED();
+}
+
+void loop() {
+  int readingFire  = digitalRead(FireButton);
+  int readingReset = digitalRead(Reset_Button);
+
+  // ----- FIRE button debounce & falling-edge detection -----
+  if (readingFire != lastFireReading) {
+    lastDebounceTimeFire = millis();
+  }
+
+  if ((millis() - lastDebounceTimeFire) > debounceDelay) {
+    if (readingFire != fireStateStable) {
+      fireStateStable = readingFire;
+
+      // If pressed (went LOW), generate one immediate pulse
+      if (fireStateStable == LOW) {
+        k++;
+        showCountOnOLED();
+        Serial.print("FIRE pressed, count = ");
+        Serial.println(k);
+
+        // instantaneous pulse
+        digitalWrite(LASER, HIGH);
+        tone(buzzer, 1000);
+        delay(PULSE_MS);
+        digitalWrite(LASER, LOW);
+        noTone(buzzer);
+      }
+    }
+  }
+  lastFireReading = readingFire;
+
+  // ----- RESET button debounce & detection -----
+  if (readingReset != lastResetReading) {
+    lastDebounceTimeReset = millis();
+  }
+
+  if ((millis() - lastDebounceTimeReset) > debounceDelay) {
+    if (readingReset != resetStateStable) {
+      resetStateStable = readingReset;
+
+      if (resetStateStable == LOW) { // reset pressed
+        k = 0;
+        showCountOnOLED();
+        Serial.println("Reset pressed -> count = 0");
+      }
+    }
+  }
+  lastResetReading = readingReset;
+
+  // tiny loop delay
+  delay(5);
+}
